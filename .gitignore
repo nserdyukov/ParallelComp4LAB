@@ -35,8 +35,13 @@ env/
 .DS_Store
 Thumbs.db
 
-# Данные и результаты замеров (генерируются скриптами, не хранятся в git)
+# Данные (большие, генерируются скриптами prepare/bench)
 lab4/data/
-lab4/report/
+lab4/src/data/
+*.npy
+*.npz
+
+# Логи запусков
+lab4/report/*.log
 lab4/run_all.log
 lab4/timings.csv

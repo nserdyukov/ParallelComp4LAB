@@ -46,6 +46,13 @@ def read_data(data_dir: Path, M: int, N: int):
     return np.ascontiguousarray(A), np.ascontiguousarray(b)
 
 
+def read_data_trans(data_dir: Path, M: int, N: int):
+    """Для Части 2 ЛР2 (b = A.T @ x): A (M x N) и x длины M (файл bData.dat)."""
+    A = read_array(data_dir / "AData.dat", M * N).reshape(M, N)
+    x = read_array(data_dir / "bData.dat", M)
+    return np.ascontiguousarray(A), np.ascontiguousarray(x)
+
+
 def split_rows(M: int, size: int):
     """Распределение M строк по size процессам: первые rem получают на 1 больше.
     Возвращает (rcounts, displs) в строках, списки обычных int."""

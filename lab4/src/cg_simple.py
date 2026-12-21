@@ -36,7 +36,8 @@ def resolve_dir(arg: str) -> Path:
     sys.exit(f"Папка с данными не найдена: {arg}")
 
 
-def run(comm, data_dir: Path, max_iter: int, tol: float, alpha_reg: float) -> None:
+def run(comm, data_dir: Path, max_iter: int, tol: float, alpha_reg: float,
+        profile: bool = False) -> None:
     rank = comm.Get_rank()
     size = comm.Get_size()
 
@@ -95,19 +96,30 @@ def run(comm, data_dir: Path, max_iter: int, tol: float, alpha_reg: float) -> No
     converged = False
     iters = 0
 
+    # Профиль (для ЛР №4): доля Allreduce с вектором длины N и остального времени
+    t_reduce_vec = 0.0
+    t_comm = 0.0
+    t_comp = 0.0
+
     # ---- 7. Основной цикл CG (вычислительное ядро) ----
     t_kernel_start = MPI.Wtime()
 
     if r_norm_sq > tol * tol:
         for it in range(max_iter):
             iters = it + 1
+            t_it0 = MPI.Wtime()
 
             # q = A^T A p (+ alpha_reg * p)
+            t_a = MPI.Wtime()
             Ap_part = A_part @ p_full
+            q_part = A_part.T @ Ap_part
+            t_b = MPI.Wtime()
             q_full = np.empty(N, dtype=np.float64)
-            comm.Allreduce([A_part.T @ Ap_part, MPI.DOUBLE], [q_full, MPI.DOUBLE], op=MPI.SUM)
+            comm.Allreduce([q_part, MPI.DOUBLE], [q_full, MPI.DOUBLE], op=MPI.SUM)
+            t_it1 = MPI.Wtime()
             if alpha_reg > 0.0:
                 q_full += alpha_reg * p_full
+            t_red = t_it1 - t_b
 
             # Скалярные произведения: (p, q)
             pq = float(np.dot(p_full, q_full))
@@ -135,9 +147,19 @@ def run(comm, data_dir: Path, max_iter: int, tol: float, alpha_reg: float) -> No
                 converged = True
                 break
 
+            # Защита от досрочной сходимости при фиксированном числе итераций
+            if r_norm_sq <= 0.0 or not np.isfinite(r_norm_sq_new):
+                r_norm_sq = r_norm_sq_new
+                break
+
             beta = r_norm_sq_new / r_norm_sq
             p_full = r_full + beta * p_full
             r_norm_sq = r_norm_sq_new
+
+            t_it3 = MPI.Wtime()
+            t_reduce_vec += t_red                    # Allreduce вектора длины N
+            t_comm += t_red                          # всего коммуникаций (остальные Allreduce — скалярные)
+            t_comp += (t_it3 - t_it0) - t_red        # вычисления + скалярные Allreduce
 
     t_kernel_end = MPI.Wtime()
     t_kernel = t_kernel_end - t_kernel_start
@@ -148,6 +170,8 @@ def run(comm, data_dir: Path, max_iter: int, tol: float, alpha_reg: float) -> No
 
     print(f"Итераций: {iters}, сходимость: {'да' if converged else 'нет'}, "
           f"||r|| = {np.sqrt(r_norm_sq):.3e}, время ядра: {t_kernel:.6f} с")
+    if profile:
+        print(f"[профиль] t_reduce_vec={t_reduce_vec:.6f} t_comm={t_comm:.6f} t_comp={t_comp:.6f}")
 
     # Верификация через numpy.linalg.lstsq
     t0 = time.perf_counter()
@@ -200,11 +224,13 @@ def main() -> None:
                         help="максимальное число итераций")
     parser.add_argument("--alpha", type=float, default=0.0,
                         help="параметр регуляризации по Тихонову (alpha >= 0)")
+    parser.add_argument("--profile", action="store_true",
+                        help="вывести суммарное время коммуникаций и вычислений в ядре")
     args = parser.parse_args()
 
     try:
         data_dir = resolve_dir(args.data_dir)
-        run(comm, data_dir, args.max_iter, args.tol, args.alpha)
+        run(comm, data_dir, args.max_iter, args.tol, args.alpha, args.profile)
     except Exception:
         traceback.print_exc()
         sys.stdout.flush()
